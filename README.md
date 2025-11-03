@@ -27,16 +27,16 @@ The tool uses OpenAI's structured outputs feature exclusively for improved relia
 - **Robust parsing**: Handles various text formats including lists and paragraphs
 - **Context-aware**: Uses surrounding sentences to resolve ambiguities
 - **Multi-language support**: Preserves original language while extracting claims
+- **Resource storage**: Automatically stores extracted claims as MCP resources for easy retrieval
 - **Comprehensive logging**: Detailed logging of all LLM calls, responses, and pipeline stages
 - **Production-ready**: Includes error handling, monitoring, and configuration management
 
 ## Requirements
 
-- **OpenAI API**: Requires an OpenAI API key
+- **OpenAI API**: Requires an OpenAI API key (if your MCP host does not support sampling (Github Copilot in vsCode does))
 - **Compatible Model**: Must use a model that supports structured outputs:
-  - `gpt-4o-2024-08-06` (recommended)
+  - `gpt-4o` (recommended)
   - `gpt-4o-mini` (faster and cheaper)
-  - `gpt-4o` (latest version)
 - **Python 3.10+**: For proper type hints and Pydantic support
 
 ## Quick Start
@@ -83,21 +83,6 @@ LOG_OUTPUT="stderr"    # "stderr" or "file" - where to send logs
 LOG_FILE="claimify_llm.log"  # Used only if LOG_OUTPUT="file"
 ```
 
-### 3. Run the Server
-
-```bash
-python claimify_server.py
-```
-
-You should see output like:
-```
-Starting Claimify MCP Server...
-Model: gpt-4o-2024-08-06
-Structured outputs enabled for improved reliability
-Server is ready to accept connections via stdio.
-```
-
-Note: The server uses standard IO (stdin/stdout) for communication, not HTTP. This means it will wait for input and won't show a "running" status. This is normal - the server is ready to receive MCP protocol messages from a client.
 
 ## MCP Client Configuration
 
@@ -128,6 +113,167 @@ The "Claimify Extraction Server" should now appear as a connected tool in your M
 
 Once configured, you can use the tool in your MCP client:
 
+### Using the Extract Claims Tool
+### Using the Prompts
+
+The server exposes two prompts to help verify and document extracted claims:
+
+#### 1. Verify Single Claim (`verify_claim`)
+
+Provides a pre-built prompt that instructs the LLM to verify a single factual claim against external sources.
+
+**Arguments:**
+- `claim_text` (required): The decontextualized factual claim to check.
+
+**Behavior:**
+1. LLM is instructed to search authoritative sources (scholarly publications, reputable news outlets, official organizations).
+2. Returns one of three statuses:
+   - **VERIFIED**: Claim is clearly supported by reliable sources (provides at least 3 references with URLs + justification)
+   - **UNCERTAIN**: Claim may be correct but lacks precision, has ambiguity, or has limited/conflicting evidence
+   - **DISPUTED**: Claim is demonstrably false or contradicted by reliable sources
+3. Sources must not be fabricated; preference for primary references.
+
+**Example retrieval (conceptual – actual call depends on client API):**
+```
+get_prompt(name="verify_claim", arguments={"claim_text": "Python was first publicly released in 1991."})
+```
+
+**Example expected LLM response format:**
+```
+**Claim:** Python was first publicly released in 1991.
+
+**Status:** IN_PROGRESS
+
+[After research...]
+
+**Claim:** Python was first publicly released in 1991.
+
+**Status:** VERIFIED
+
+**Evidence:**
+- Source 1: [Python.org Release History](https://www.python.org/doc/versions/) - Official Python release history page confirms the initial public release year
+- Source 2: [Computer History Museum](https://www.computerhistory.org/collections/catalog/102726710) - Archive referencing Python's early development
+- Source 3: [Wikipedia - Python](https://en.wikipedia.org/wiki/Python_(programming_language)) - Encyclopedia entry citing original release year
+```
+
+**If uncertain:**
+```
+**Claim:** Stockholm has 800,000 inhabitants.
+
+**Status:** UNCERTAIN
+
+**Evidence:**
+- Source 1: [Statistics Sweden](https://www.scb.se/en/) - Reports varying population figures depending on whether measuring city proper, municipality, or metropolitan area
+
+**Analysis:**
+The claim lacks specificity about which definition of "Stockholm" is being referenced (city proper ~975k, municipality ~975k, or urban area ~1.6M as of 2023). The figure of 800,000 may have been accurate for certain definitions at specific time periods, but without temporal and geographic context, full verification is not possible.
+```
+
+**If disputed:**
+```
+**Claim:** The Earth is flat.
+
+**Status:** DISPUTED
+
+**Analysis:**
+This claim contradicts overwhelming scientific evidence. The Earth's spherical shape has been confirmed by satellite imagery, space missions, and centuries of astronomical observations. Reliable sources universally reject this claim.
+```
+
+#### 2. Create Claims Report (`create_claims_report`)
+
+Generates an initial CLAIMS.md file with all claims marked as TODO. Claims can then be verified incrementally, updating their status through the workflow: TODO → IN_PROGRESS → VERIFIED/UNCERTAIN/DISPUTED.
+
+**Workflow:**
+1. **Initial Creation**: All claims start with status TODO
+2. **During Verification**: Update individual claims to IN_PROGRESS
+3. **After Verification**: Update to VERIFIED, UNCERTAIN, or DISPUTED with evidence
+
+**Arguments:**
+- None (attach the extraction resource to the context in VS Code)
+
+**Behavior:**
+1. Parses all claims from the extraction resource attached in the context
+2. Creates CLAIMS.md with all claims marked as TODO
+3. Provides a template structure ready for incremental verification
+
+**Example usage:**
+When viewing an extraction resource in VS Code, attach it to the prompt context. The prompt will generate an initial CLAIMS.md file ready for verification.
+
+**Initial CLAIMS.md structure:**
+```markdown
+# Claims Report
+
+**Extraction ID:** extraction_1_1730678400
+**Generated:** 2025-11-03
+**Total Claims:** 5
+**TODO:** 5
+**In Progress:** 0
+**Verified:** 0
+**Uncertain:** 0
+**Disputed:** 0
+
+---
+
+## Claims
+
+### Claim 1
+**Text:** Apple Inc. was founded in 1976.
+
+**Status:** TODO
+
+---
+
+### Claim 2
+**Text:** Steve Jobs co-founded Apple Inc.
+
+**Status:** TODO
+
+---
+...
+```
+
+**After verification updates:**
+```markdown
+### Claim 1
+**Text:** Apple Inc. was founded in 1976.
+
+**Status:** VERIFIED
+
+**Evidence:**
+- Source 1: [Wikipedia - Apple Inc.](https://en.wikipedia.org/wiki/Apple_Inc.) - States company was founded in 1976
+- Source 2: [Apple Official](https://www.apple.com/about/) - Corporate history confirms 1976 founding
+- Source 3: [Britannica](https://www.britannica.com/topic/Apple-Inc) - Encyclopedia entry validates founding year
+
+---
+
+### Claim 2
+**Text:** Stockholm has 800,000 inhabitants.
+
+**Status:** UNCERTAIN
+
+**Evidence:**
+- Source 1: [Statistics Sweden](https://www.scb.se/en/) - Reports varying figures depending on definition
+
+**Analysis:**
+The claim lacks specificity about which geographic definition and time period. Population varies significantly between city proper (~975k), municipality (~975k), and metropolitan area (~1.6M) as of 2023. The 800k figure may have been accurate historically for certain definitions.
+
+---
+
+### Claim 3
+**Text:** The company invented smartphones.
+
+**Status:** DISPUTED
+
+**Analysis:**
+While Apple popularized smartphones with the iPhone in 2007, they did not invent smartphones. Earlier devices like the IBM Simon (1994) and BlackBerry devices (early 2000s) preceded the iPhone. The claim conflates innovation/popularization with invention.
+
+---
+...
+```
+
+**Note:** The server only supplies the prompts; external searching depends on the client/model capabilities.
+
+
 ### Example 1: Simple Factual Text
 ```
 Input: "The American flag contains 50 stars and 13 stripes."
@@ -157,6 +303,50 @@ Output: [
 ]
 ```
 (Note: Content preserved in original Swedish, with contextual clarifications added in brackets)
+
+### Accessing Extracted Claims as Resources
+
+Each extraction generates two kinds of resources:
+
+1. **Aggregate Extraction Resource** (`claim://extraction_<n>_<timestamp>`)
+   - Contains metadata (timestamp, preview, question) and the full list of claims
+   - Returns JSON format
+2. **Individual Claim Resources** (`claim://<slug>`) 
+   - Each claim is accessible via a unique slug (URL-safe identifier derived from claim text)
+   - Returns plain text (the claim itself)
+
+#### Aggregate Extraction JSON Example
+```json
+{
+  "id": "extraction_1_1730678400",
+  "timestamp": "2025-11-03T14:30:00.123456",
+  "question": "What is the history of Apple?",
+  "text_preview": "Apple Inc. was founded in 1976 by Steve Jobs...",
+  "claims": [
+    "Apple Inc. was founded in 1976 by Steve Jobs, Steve Wozniak, and Ronald Wayne."
+  ],
+  "claim_count": 1
+}
+```
+
+URI: `claim://apple-inc-was-founded-in-1976-by-steve-jobs`
+
+#### Individual Claim Resource Examples
+
+**URI pattern:** `claim://<slug>`
+
+Examples:
+- `claim://apple-inc-was-founded-in-1976-by-steve-jobs-steve-wozniak-and-ronald`
+- `claim://stockholm-is-the-capital-of-sweden`
+- `claim://python-was-first-publicly-released-in-1991`
+
+**Content:** Plain text of the claim (no JSON wrapper)
+
+**Benefits of per-claim resources:**
+- **Direct access**: Retrieve any claim by its slug
+- **Simple format**: Plain text, no parsing needed
+- **Unique identifiers**: Each claim has a stable, readable URI
+- **Easy citation**: Link directly to individual claims
 
 ## Project Structure
 

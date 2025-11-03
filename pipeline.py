@@ -232,6 +232,58 @@ def parse_structured_decomposition_output(response: DecompositionResponse) -> Li
         return []
 
 
+# Async versions of stage functions
+async def run_selection_stage_async(llm_client, question: str, excerpt: str, sentence: str) -> Tuple[str, str]:
+    """Async version of run_selection_stage."""
+    user_prompt = f"Question:\n{question}\n\nExcerpt:\n{excerpt}\n\nSentence:\n{sentence}"
+    
+    structured_response = await llm_client.make_structured_request_async(
+        system_prompt=STRUCTURED_SELECTION_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        response_model=SelectionResponse,
+        stage="selection"
+    )
+    
+    if not structured_response:
+        return 'error', None
+    
+    return parse_structured_selection_output(structured_response, sentence)
+
+
+async def run_disambiguation_stage_async(llm_client, question: str, excerpt: str, sentence: str) -> Tuple[str, str]:
+    """Async version of run_disambiguation_stage."""
+    user_prompt = f"Question:\n{question}\n\nExcerpt:\n{excerpt}\n\nSentence:\n{sentence}"
+    
+    structured_response = await llm_client.make_structured_request_async(
+        system_prompt=STRUCTURED_DISAMBIGUATION_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        response_model=DisambiguationResponse,
+        stage="disambiguation"
+    )
+    
+    if not structured_response:
+        return 'error', None
+    
+    return parse_structured_disambiguation_output(structured_response, sentence)
+
+
+async def run_decomposition_stage_async(llm_client, question: str, excerpt: str, sentence: str) -> List[str]:
+    """Async version of run_decomposition_stage."""
+    user_prompt = f"Question:\n{question}\n\nExcerpt:\n{excerpt}\n\nSentence:\n{sentence}"
+    
+    structured_response = await llm_client.make_structured_request_async(
+        system_prompt=STRUCTURED_DECOMPOSITION_SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        response_model=DecompositionResponse,
+        stage="decomposition"
+    )
+    
+    if not structured_response:
+        return []
+    
+    return parse_structured_decomposition_output(structured_response)
+
+
 class ClaimifyPipeline:
     """
     Main pipeline class that orchestrates the multi-stage claim extraction process.
@@ -245,15 +297,19 @@ class ClaimifyPipeline:
         # Set up logging
         self.setup_logging()
         
-        # Verify structured outputs are supported
-        if not self.llm_client.supports_structured_outputs():
+        # Verify structured outputs are supported if using OpenAI API
+        # (MCP sampling doesn't require this check as it parses JSON responses)
+        if not self.llm_client.session and not self.llm_client.supports_structured_outputs():
             raise ValueError(
                 f"Model {self.llm_client.model} does not support structured outputs. "
                 f"Please use a compatible model like gpt-4o-2024-08-06, gpt-4o-mini, or gpt-4o."
             )
         
         if self.logger:
-            self.logger.info("Structured outputs enabled for improved reliability")
+            if self.llm_client.session:
+                self.logger.info("MCP sampling enabled for LLM calls")
+            else:
+                self.logger.info("OpenAI API structured outputs enabled for improved reliability")
 
     def setup_logging(self):
         """Set up logging for the pipeline."""
@@ -293,6 +349,73 @@ class ClaimifyPipeline:
         )
         handler.setFormatter(formatter)
         self.logger.addHandler(handler)
+
+    async def run_async(self, text_to_process: str) -> List[str]:
+        """
+        Async version - runs the full Claimify pipeline on a given text.
+        
+        Args:
+            text_to_process: The input text to process
+            
+        Returns:
+            A list of extracted claim strings
+        """
+        if not text_to_process.strip():
+            return []
+
+        all_claims = []
+        sentences = split_into_sentences(text_to_process)
+        
+        if self.logger:
+            self.logger.info(f"Processing {len(sentences)} sentences")
+        
+        for i, sentence in enumerate(sentences):
+            if self.logger:
+                self.logger.info(f"Processing sentence {i+1}/{len(sentences)}: {sentence[:100]}...")
+            
+            # Create context for the current sentence
+            context_excerpt = create_context_for_sentence(sentences, i, p=5, f=5)
+
+            # Stage 2: Selection
+            selection_status, verifiable_sentence = await run_selection_stage_async(
+                self.llm_client, self.question, context_excerpt, sentence
+            )
+            
+            if self.logger:
+                self.logger.info(f"SELECTION: Sentence {selection_status}")
+            
+            if selection_status != 'verifiable':
+                continue
+
+            # Stage 3: Disambiguation
+            disambiguation_status, clarified_sentence = await run_disambiguation_stage_async(
+                self.llm_client, self.question, context_excerpt, verifiable_sentence
+            )
+            
+            if self.logger:
+                self.logger.info(f"DISAMBIGUATION: Sentence {disambiguation_status}")
+            
+            if disambiguation_status != 'resolved':
+                continue
+
+            # Stage 4: Decomposition
+            extracted_claims = await run_decomposition_stage_async(
+                self.llm_client, self.question, context_excerpt, clarified_sentence
+            )
+            
+            if self.logger:
+                self.logger.info(f"DECOMPOSITION: Extracted {len(extracted_claims)} claims")
+            
+            if extracted_claims:
+                all_claims.extend(extracted_claims)
+        
+        # Return a de-duplicated list of claims
+        unique_claims = list(dict.fromkeys(all_claims))
+        
+        if self.logger:
+            self.logger.info(f"Pipeline completed: {len(unique_claims)} unique claims extracted")
+        
+        return unique_claims
 
     def run(self, text_to_process: str) -> List[str]:
         """

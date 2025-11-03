@@ -47,7 +47,17 @@ Here are some examples of sentences that likely contain a specific and verifiabl
 Provide your analysis following the required structure:
 1. First, provide a 4-step stream of consciousness thought process (1. reflect on criteria at a high-level -> 2. provide an objective description of the excerpt, the sentence, and its surrounding sentences -> 3. consider all possible perspectives on whether the sentence explicitly or implicitly contains a specific and verifiable proposition, or if it just contains an introduction for the following sentence(s), a conclusion for the preceding sentence(s), broad or generic statements, opinions, interpretations, speculations, statements about a lack of information, etc. -> 4. only if it contains a specific and verifiable proposition: reflect on whether any changes are needed to ensure that the entire sentence only contains verifiable information)
 2. Determine if the sentence contains a specific and verifiable proposition
-3. If it does, provide the sentence with only verifiable information (in the same language as input), or indicate if it "remains unchanged", or provide None if no verifiable proposition exists"""
+3. If it does, provide the sentence with only verifiable information (in the same language as input), or indicate if it "remains unchanged", or provide None if no verifiable proposition exists
+
+IMPORTANT: You MUST respond with ONLY a valid JSON object matching this exact schema:
+{
+  "sentence": "<the original sentence>",
+  "thought_process": "<your 4-step analysis>",
+  "final_submission": "<either 'Contains a specific and verifiable proposition' or 'Does NOT contain a specific and verifiable proposition'>",
+  "sentence_with_only_verifiable_information": "<the modified sentence, 'remains unchanged', or null>"
+}
+
+Do not include any text before or after the JSON object. Do not wrap it in markdown code blocks."""
 
 STRUCTURED_DISAMBIGUATION_SYSTEM_PROMPT = """You are an assistant to a fact-checker. You will be given a question, which was asked about a source text (it may be referred to by other names, e.g., a dataset). You will also be given an excerpt from a response to the question. If it contains "[...]", this means that you are NOT seeing all sentences in the response. You will also be given a particular sentence from the response. The text before and after this sentence will be referred to as "the context". Your task is to "decontextualize" the sentence, which means:
 
@@ -99,7 +109,17 @@ Provide your analysis following the required structure:
 1. Analysis of incomplete names, acronyms, and abbreviations
 2. Step-by-step analysis of linguistic ambiguity (referential and structural)
 3. If resolvable, list the changes needed and provide the decontextualized sentence
-4. If not resolvable, indicate "Cannot be decontextualized" """
+4. If not resolvable, indicate "Cannot be decontextualized"
+
+IMPORTANT: You MUST respond with ONLY a valid JSON object matching this exact schema:
+{
+  "incomplete_names_acronyms_abbreviations": "<your analysis of names/acronyms/abbreviations>",
+  "linguistic_ambiguity_analysis": "<your step-by-step ambiguity analysis>",
+  "changes_needed": "<list of changes needed, or null if cannot be decontextualized>",
+  "decontextualized_sentence": "<the decontextualized sentence in same language as input, 'Cannot be decontextualized', or null>"
+}
+
+Do not include any text before or after the JSON object. Do not wrap it in markdown code blocks."""
 
 STRUCTURED_DECOMPOSITION_SYSTEM_PROMPT = """You are an assistant for a group of fact-checkers. You will be given a question, which was asked about a source text (it may be referred to by other names, e.g., a dataset). You will also be given an excerpt from a response to the question. If it contains "[...]", this means that you are NOT seeing all sentences in the response. You will also be given a particular sentence from the response. The text before and after this sentence will be referred to as "the context".
 
@@ -146,4 +166,19 @@ Provide your analysis following the required structure:
 2. Create a maximally clarified sentence that articulates discrete units of information and clarifies referents in the same language as the input
 3. Estimate the range of possible propositions (with some margin for variation) as X-Y where X can be 0 or greater and X and Y must be different integers
 4. List the specific, verifiable, and decontextualized propositions in the same language as the input
-5. Provide final claims as structured objects with text and verifiable=true property""" 
+5. Provide final claims as structured objects with text and verifiable=true property
+
+IMPORTANT: You MUST respond with ONLY a valid JSON object matching this exact schema:
+{
+  "sentence": "<the original sentence>",
+  "referential_terms": "<analysis of referential terms, or null if none>",
+  "max_clarified_sentence": "<maximally clarified sentence in same language as input>",
+  "proposition_range": "<range like '3-5'>",
+  "propositions": ["<proposition 1>", "<proposition 2>", ...],
+  "final_claims": [
+    {"text": "<claim with [clarifications]>", "verifiable": true},
+    {"text": "<claim with [clarifications]>", "verifiable": true}
+  ]
+}
+
+Do not include any text before or after the JSON object. Do not wrap it in markdown code blocks.""" 
